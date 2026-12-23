@@ -147,12 +147,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderRankingTags(tags = []) {
         const zones = { 1: '一', 2: '二', 3: '三', 4: '四' };
-        return tags.map(tag => {
-            const label = state.lang === 'en' ? tag : tag
-                .replace(/^JCR Q([1-4])$/, (_, zone) => `JCR${zones[zone]}区`)
-                .replace(/^CAS T([1-4])( TOP)?$/, (_, zone, top) => `中科院${zones[zone]}区${top ?? ''}`);
-            return `<span class="tag" data-type="${tag}">${label}</span>`;
-        }).join('');
+        const order = ['CCF', 'CAS', 'JCR'];
+        return tags.filter(tag => !/^JCR Q[234]$/.test(tag))
+            .sort((a, b) => order.indexOf(a.split(' ')[0]) - order.indexOf(b.split(' ')[0]))
+            .map(tag => {
+                const label = state.lang === 'en' ? tag : tag
+                    .replace(/^JCR Q([1-4])$/, (_, zone) => `JCR${zones[zone]}区`)
+                    .replace(/^CAS T([1-4])( TOP)?$/, (_, zone, top) => `中科院${zones[zone]}区${top ?? ''}`);
+                return `<span class="tag" data-type="${tag}">${label}</span>`;
+            }).join('');
     }
 
     function renderList(data, container, showIndex) {
@@ -276,6 +279,26 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function renderService(data) {
+        const rank = (tags, pattern, fallback) => {
+            const match = tags.map(tag => tag.match(pattern)).find(Boolean);
+            return match ? Number(match[1]) : fallback;
+        };
+        const rankJournal = journal => {
+            const tags = journal.tags ?? [];
+            const ccf = ['CCF A', 'CCF B', 'CCF C'].findIndex(tag => tags.includes(tag));
+            return [
+                ccf === -1 ? 3 : ccf,
+                rank(tags, /^CAS T([12])(?: TOP)?$/, 3),
+                tags.some(tag => tag.endsWith(' TOP')) ? 0 : 1,
+                rank(tags, /^JCR Q([1-4])$/, 5),
+                -(journal.impactFactor ?? 0)
+            ];
+        };
+        const journals = [...(data.journals ?? [])].sort((a, b) => {
+            const first = rankJournal(a);
+            const second = rankJournal(b);
+            return first.map((value, index) => value - second[index]).find(value => value !== 0) ?? 0;
+        });
         const fill = (list, target) => {
             target.innerHTML = '';
             if (!list) return;
@@ -288,7 +311,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 target.appendChild(li);
             });
         };
-        fill(data.journals, dom.sJournal);
+        fill(journals, dom.sJournal);
         fill(data.conferences, dom.sConf);
     }
 
