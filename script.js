@@ -55,21 +55,20 @@ document.addEventListener("DOMContentLoaded", () => {
         opening.lang = zh ? 'zh-Hans' : 'en';
         opening.innerHTML = `
             <div class="opening-scene">
-                <canvas class="opening-sky" aria-hidden="true"></canvas>
-                <div class="opening-meteors" aria-hidden="true"><i></i><i></i><i></i></div>
-                <div class="opening-grid-cell" aria-hidden="true"></div>
-                <div class="opening-orbits" aria-hidden="true"><i></i><i></i><i></i></div>
+                <canvas class="opening-weave" aria-hidden="true"></canvas>
+                <div class="opening-frame" aria-hidden="true">
+                    <svg class="opening-monogram" viewBox="0 0 76 54" fill="currentColor">
+                        <path d="M1 5h13l10 17L40 5h15L29 33l-5 16H11l6-18z"/>
+                        <path class="opening-initial" d="M37 30l17-18-8 26h28L64 49H31z"/>
+                    </svg>
+                    <span class="opening-meter"></span>
+                    <span class="opening-axis"></span>
+                </div>
                 <div class="opening-mark">
-                    <div class="opening-monogram" aria-hidden="true">
-                        <svg viewBox="0 0 76 54" fill="currentColor">
-                            <path d="M1 5h13l10 17L40 5h15L29 33l-5 16H11l6-18z"/>
-                            <path fill="var(--accent)" d="M37 30l17-18-8 26h28L64 49H31z"/>
-                        </svg>
-                    </div>
                     <h1 id="openingTitle" lang="en">Yijie Lin</h1>
                     <button class="opening-enter" autofocus>
                         ${zh ? '进入主页' : 'Enter Profile'}
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             <path d="M3 12h17m-7-7 7 7-7 7"/>
                         </svg>
                     </button>
@@ -79,35 +78,22 @@ document.addEventListener("DOMContentLoaded", () => {
         `;
         document.body.appendChild(opening);
         const enter = opening.querySelector('.opening-enter');
-        const gridCell = opening.querySelector('.opening-grid-cell');
-        const sky = opening.querySelector('.opening-sky');
-        const orbits = opening.querySelector('.opening-orbits');
-        const skyObserver = new ResizeObserver(() => drawOpeningSky(sky, orbits));
-
-        function lightGridCell(event) {
-            gridCell.style.left = `${Math.floor(event.clientX / 42) * 42}px`;
-            gridCell.style.top = `${Math.floor(event.clientY / 42) * 42}px`;
-        }
-
         opening.addEventListener('cancel', event => event.preventDefault());
+        opening.showModal();
+        const sculpture = createLightKnot(opening.querySelector('canvas'), reducedMotion);
+
         opening.addEventListener('pointermove', event => {
             event.stopPropagation();
-            if (reducedMotion.matches || event.pointerType !== 'mouse') return;
-            lightGridCell(event);
-            opening.style.setProperty('--opening-x', `${event.clientX}px`);
-            opening.style.setProperty('--opening-y', `${event.clientY}px`);
+            if (reducedMotion.matches) return;
+            sculpture.aim(2 * event.clientX / opening.clientWidth - 1, 2 * event.clientY / opening.clientHeight - 1);
         });
-        opening.addEventListener('pointerleave', () => {
-            gridCell.style.removeProperty('left');
-            opening.style.removeProperty('--opening-x');
-            opening.style.removeProperty('--opening-y');
-        });
+        opening.addEventListener('pointerleave', () => sculpture.aim(0, 0));
         opening.addEventListener('click', event => {
             event.stopPropagation();
-            if (reducedMotion.matches || event.target.closest('.opening-mark') || opening.classList.contains('is-entering')) return;
-            lightGridCell(event);
+            if (reducedMotion.matches || event.target.closest('button') || opening.classList.contains('is-entering')) return;
+            sculpture.pulse();
             const pulses = opening.querySelectorAll('.opening-pulse');
-            if (pulses.length >= 8) pulses[0].remove();
+            if (pulses.length >= 6) pulses[0].remove();
             const pulse = document.createElement('span');
             pulse.className = 'opening-pulse';
             pulse.setAttribute('aria-hidden', 'true');
@@ -119,7 +105,7 @@ document.addEventListener("DOMContentLoaded", () => {
         enter.addEventListener('click', event => {
             if (opening.classList.contains('is-entering')) return;
             const finish = () => {
-                skyObserver.disconnect();
+                sculpture.dispose();
                 opening.close();
                 opening.remove();
                 if (event.detail === 0) document.querySelector('.tab-btn.active').focus({ preventScroll: true });
@@ -130,90 +116,178 @@ document.addEventListener("DOMContentLoaded", () => {
                 finish();
                 return;
             }
+            sculpture.pulse();
             opening.classList.add('is-entering');
             const reveal = opening.getAnimations().find(animation => animation.animationName === 'opening-reveal');
             if (reveal) reveal.finished.then(finish, finish);
             else finish();
         });
-        opening.showModal();
-        skyObserver.observe(sky);
     }
 
-    // Paint the star field once per size. Only the lights on the ellipse move.
-    function drawOpeningSky(canvas, orbits) {
-        const w = canvas.clientWidth, h = canvas.clientHeight;
-        if (!w || !h) return;
-        const scale = Math.min(window.devicePixelRatio, 2);
-        canvas.width = w * scale;
-        canvas.height = h * scale;
+    // Each section of the trefoil has its own rotating pair of perpendicular
+    // axes. Reuse the projected sections for every filament and speck of light.
+    function createLightKnot(canvas, reducedMotion) {
         const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.scale(scale, scale);
+        if (!ctx) return { aim() {}, pulse() {}, dispose() {} };
         const dark = state.theme === 'dark';
-        const blue = dark ? '#68acff' : '#306cdc';
-        const ice = dark ? '#dcf4ff' : '#2056b5';
-        const tau = Math.PI * 2;
-        let seed = 728;
+        const { sin, cos, PI } = Math;
+        const tau = 2 * PI;
+        const count = 232;
+        const sections = Array.from({ length: count }, (_, i) => {
+            const t = tau * i / count;
+            const x = sin(t) + 2 * sin(2 * t), y = cos(t) - 2 * cos(2 * t), z = 1.16 * sin(3 * t);
+            const dx = cos(t) + 4 * cos(2 * t), dy = -sin(t) + 4 * sin(2 * t), dz = 3.48 * cos(3 * t);
+            const len = Math.hypot(dx, dy, dz), flat = Math.hypot(dx, dy);
+            return {
+                t, x, y, z, nx: -dy / flat, ny: dx / flat,
+                bx: -dx * dz / (flat * len), by: -dy * dz / (flat * len), bz: flat / len
+            };
+        });
+        let seed = 1729;
         const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+        const threads = Array.from({ length: 90 }, (_, i) => {
+            const angle = i * tau / 90;
+            const r = 1 + 0.15 * sin(angle * 5) + random() * 0.08;
+            return { u: r * cos(angle), v: r * sin(angle), strength: random() };
+        });
+        const dust = Array.from({ length: 6400 }, () => {
+            const angle = random() * tau;
+            const r = 1 + (random() - 0.33) * random() ** 3 * 3.8;
+            return { u: r * cos(angle), v: r * sin(angle), index: random() * count, size: 0.95 + random() ** 4 * 2.4 };
+        });
+        let yaw = 0, pitch = 0, targetX = 0, targetY = 0;
+        let frame, last = 0, time = 0, pulse = 0, ink;
 
-        function star(x, y, r, alpha) {
-            ctx.fillStyle = ice;
-            ctx.globalAlpha = alpha;
-            ctx.beginPath();
-            ctx.arc(x, y, r, 0, tau);
-            ctx.fill();
-            if (r > 1.35) {
-                ctx.globalAlpha *= 0.6;
-                ctx.fillRect(x - r * 3, y - 0.4, r * 6, 0.8);
-                ctx.fillRect(x - 0.4, y - r * 3, 0.8, r * 6);
+        function project() {
+            const a = 0.22 + 0.32 * sin(time * 0.33) + yaw * 0.57;
+            const b = -0.22 + 0.24 * cos(time * 0.42) - pitch * 0.48;
+            const c = 0.36 + time * 0.095;
+            const ca = cos(a), sa = sin(a), cb = cos(b), sb = sin(b), cc = cos(c), sc = sin(c);
+            const xx = ca * cc - sa * sb * sc, xy = -cb * sc, xz = sa * cc + ca * sb * sc;
+            const yx = ca * sc + sa * sb * cc, yy = cb * cc, yz = sa * sc - ca * sb * cc;
+            let left = 0, right = 0, top = 0, bottom = 0;
+            for (const s of sections) {
+                const z = -sa * cb * s.x + sb * s.y + ca * cb * s.z;
+                const zoom = 121 / (1 - z * 0.06);
+                const twist = 3 * s.t + sin(4 * s.t - time) * 0.44 + time * 0.56;
+                const radius = zoom * (0.62 + 0.16 * cos(5 * s.t + time * 0.75) + pulse * 0.22);
+                const co = cos(twist) * radius, si = sin(twist) * radius;
+                const nx = xx * s.nx + xy * s.ny, ny = yx * s.nx + yy * s.ny;
+                const bx = xx * s.bx + xy * s.by + xz * s.bz, by = yx * s.bx + yy * s.by + yz * s.bz;
+                s.px = zoom * (xx * s.x + xy * s.y + xz * s.z);
+                s.py = zoom * (yx * s.x + yy * s.y + yz * s.z);
+                left = Math.min(left, s.px);
+                right = Math.max(right, s.px);
+                top = Math.min(top, s.py);
+                bottom = Math.max(bottom, s.py);
+                s.ux = nx * co + bx * si;
+                s.uy = ny * co + by * si;
+                s.vx = (bx * co - nx * si) * 0.68;
+                s.vy = (by * co - ny * si) * 0.68;
+            }
+            for (const s of sections) {
+                s.px += 500 - (left + right) * 0.45;
+                s.py += 500 - (top + bottom) * 0.45;
             }
         }
 
-        // Rotate the orbit towards vertical as the viewport narrows.
-        const portrait = Math.min(1, Math.max(0, (1.2 - w / h) * 2));
-        const rx = Math.min(w * (0.41 + 0.19 * portrait), Math.max(h * 0.72, 240), 780);
-        const ry = Math.min(w * (0.29 + 0.12 * portrait), Math.max(h * 0.29, 130), 360);
-        const angle = -15 - 43 * portrait;
-        orbits.style.transform = `rotate(${angle}deg)`;
-        orbits.style.setProperty('--track', `ellipse(${rx}px ${ry}px at 50% 50%)`);
-        ctx.translate(w / 2, h / 2);
-        for (let i = 0; i < Math.min(w * h / 1600, 1800); i++) {
-            const x = (random() - 0.5) * w, y = (random() - 0.5) * h;
-            const distance = Math.hypot(x / Math.max(rx * 0.48, 130), y / Math.max(ry * 0.7, 108));
-            const fade = Math.min(1, Math.max(0, (distance - 0.7) * 2));
-            star(x, y, 0.35 + random() ** 5 * 1.1, fade * (random() * 0.65 + 0.12));
+        // A few bright moving points follow the same twisted paths as the fibres.
+        function sparks() {
+            for (let j = 0; j < 6; j++) {
+                const { u, v } = threads[j * 13];
+                const pos = (time * (12 + j * 0.6) + j * count / 6) % count;
+                const i = Math.floor(pos), a = sections[i], b = sections[(i + 1) % count];
+                const x = a.px + a.ux * u + a.vx * v, y = a.py + a.uy * u + a.vy * v;
+                const dx = b.px + b.ux * u + b.vx * v - x, dy = b.py + b.uy * u + b.vy * v - y;
+                ctx.save();
+                ctx.translate(x + dx * (pos - i), y + dy * (pos - i));
+                const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 48);
+                glow.addColorStop(0, '#fff');
+                glow.addColorStop(0.07, '#ffffffa0');
+                glow.addColorStop(0.24, y < 500 ? '#00ceff70' : '#ff55c970');
+                glow.addColorStop(1, y < 500 ? '#00ceff00' : '#ff55c900');
+                ctx.fillStyle = glow;
+                ctx.globalAlpha = 0.8 + 0.2 * sin(time * 4 + j);
+                ctx.fillRect(-48, -48, 96, 96);
+                ctx.scale(1.6, 0.035);
+                ctx.fillRect(-48, -48, 96, 96);
+                ctx.restore();
+            }
         }
-        ctx.rotate(angle * Math.PI / 180);
 
-        // Narrow, inclined arcs and a halo of dust share the same centre.
-        const light = ctx.createLinearGradient(-rx, 0, rx, 0);
-        light.addColorStop(0, blue);
-        light.addColorStop(0.11, ice);
-        light.addColorStop(0.48, dark ? '#255499' : '#87b9fa');
-        light.addColorStop(0.88, ice);
-        light.addColorStop(1, blue);
-        ctx.strokeStyle = light;
-        function ring(a, b, tilt, opacity, width) {
-            ctx.beginPath();
-            ctx.ellipse(0, 0, rx * a, ry * b, tilt, 0, tau);
-            ctx.lineWidth = width;
-            ctx.globalAlpha = opacity;
-            ctx.stroke();
+        function draw() {
+            project();
+            ctx.clearRect(0, 0, 1000, 1000);
+            ctx.globalCompositeOperation = dark ? 'lighter' : 'source-over';
+            ctx.strokeStyle = ctx.fillStyle = ink;
+            for (const f of threads) {
+                ctx.globalAlpha = Math.min(1, (0.21 + 0.59 * f.strength ** 3) * (1 + pulse));
+                ctx.lineWidth = 0.85 + f.strength * 0.8;
+                ctx.beginPath();
+                for (const s of sections) {
+                    ctx.lineTo(s.px + s.ux * f.u + s.vx * f.v, s.py + s.uy * f.u + s.vy * f.v);
+                }
+                ctx.closePath();
+                ctx.stroke();
+            }
+
+            ctx.globalAlpha = dark ? 0.82 : 0.62;
+            for (const p of dust) {
+                const pos = (p.index + time * 12) % sections.length;
+                const i = Math.floor(pos), f = pos - i;
+                const s = sections[i], next = sections[(i + 1) % sections.length];
+                const x = s.px + s.ux * p.u + s.vx * p.v;
+                const y = s.py + s.uy * p.u + s.vy * p.v;
+                const u = next.px + next.ux * p.u + next.vx * p.v;
+                const v = next.py + next.uy * p.u + next.vy * p.v;
+                ctx.fillRect(x + (u - x) * f, y + (v - y) * f, p.size, p.size);
+            }
+            sparks();
         }
-        ring(1.16, 1.18, 0.06, 0.18, 0.8);
-        ring(0.93, 1.04, -0.12, 0.32, 0.8);
-        ring(1.03, 0.96, 0.06, 0.42, 0.7);
-        ctx.shadowColor = dark ? '#378cff' : '#5998ff';
-        ctx.shadowBlur = 10 * scale;
-        ring(1, 1, 0, 0.95, 1.25);
-        ctx.shadowBlur = 0;
-        ctx.setLineDash([1, 6]);
-        ring(1.08, 1.1, 0, 0.55, 1);
-        for (let i = 0; i < Math.min(rx * 4, 2400); i++) {
-            const t = random() * tau;
-            const radius = 1 + (random() - 0.5) * random() ** 2 * 0.45;
-            star(rx * radius * Math.cos(t), ry * radius * Math.sin(t), random() + 0.15, random() * 0.57);
+
+        function animate(now) {
+            if (ink && now - last >= 1000 / 40) {
+                const dt = Math.min((now - last) / 1000, 0.06);
+                last = now;
+                time += dt * (1 + pulse * 3);
+                pulse *= Math.exp(-dt * 2.7);
+                yaw += (targetX - yaw) * dt * 4;
+                pitch += (targetY - pitch) * dt * 4;
+                draw();
+            }
+            frame = requestAnimationFrame(animate);
         }
+
+        function resize() {
+            const px = Math.min(1560, Math.round(canvas.clientWidth * devicePixelRatio));
+            canvas.width = canvas.height = px;
+            ctx.setTransform(px / 1000, 0, 0, px / 1000, 0, 0);
+            ink = ctx.createLinearGradient(260, 100, 760, 880);
+            const colors = dark
+                ? ['#49ffff', '#00a8ff', '#304bff', '#9b43ff', '#ff568e', '#ffb461']
+                : ['#008aa2', '#007ffa', '#203de0', '#7526d9', '#ed2473', '#ee782b'];
+            colors.forEach((color, i) => ink.addColorStop(i / (colors.length - 1), color));
+            draw();
+        }
+        function updateMotion() {
+            cancelAnimationFrame(frame);
+            if (!reducedMotion.matches && !document.hidden) frame = requestAnimationFrame(animate);
+        }
+        const observer = new ResizeObserver(resize);
+        observer.observe(canvas);
+        reducedMotion.addEventListener('change', updateMotion);
+        document.addEventListener('visibilitychange', updateMotion);
+        updateMotion();
+        return {
+            aim(x, y) { targetX = x; targetY = y; },
+            pulse() { pulse = 1; },
+            dispose() {
+                observer.disconnect();
+                cancelAnimationFrame(frame);
+                reducedMotion.removeEventListener('change', updateMotion);
+                document.removeEventListener('visibilitychange', updateMotion);
+            }
+        };
     }
 
     async function loadData() {
@@ -590,7 +664,7 @@ document.addEventListener("DOMContentLoaded", () => {
         const nodes = [];
         let w, h;
         const resize = () => {
-            const width = window.innerWidth, height = window.innerHeight;
+            const width = cvs.clientWidth, height = cvs.clientHeight;
             if (!width || !height) return;
             for (const node of nodes) {
                 node.x *= width / w;
@@ -811,6 +885,7 @@ document.addEventListener("DOMContentLoaded", () => {
             scan.id = 'scanOverlay';
             scan.className = 'scan-overlay';
             scan.setAttribute('aria-hidden', 'true');
+            scan.addEventListener('animationend', () => scan.remove(), { once: true });
             document.body.appendChild(scan);
         }
         scan.classList.remove('effect-scan');
