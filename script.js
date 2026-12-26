@@ -44,7 +44,6 @@ document.addEventListener("DOMContentLoaded", () => {
         setupTabs();
         setupSteganography();
         setupClickEffects();
-        typeWriter("Yijie Lin（林翼洁）", dom.title);
     }
 
     function playOpening() {
@@ -53,15 +52,27 @@ document.addEventListener("DOMContentLoaded", () => {
         opening.className = 'site-opening';
         opening.setAttribute('aria-labelledby', 'openingTitle');
         const zh = state.lang === 'zh';
+        opening.lang = zh ? 'zh-Hans' : 'en';
         opening.innerHTML = `
             <div class="opening-scene">
+                <canvas class="opening-sky" aria-hidden="true"></canvas>
                 <div class="opening-meteors" aria-hidden="true"><i></i><i></i><i></i></div>
                 <div class="opening-grid-cell" aria-hidden="true"></div>
                 <div class="opening-orbits" aria-hidden="true"><i></i><i></i><i></i></div>
                 <div class="opening-mark">
-                    <span class="opening-beacon" aria-hidden="true"></span>
+                    <div class="opening-monogram" aria-hidden="true">
+                        <svg viewBox="0 0 76 54" fill="currentColor">
+                            <path d="M1 5h13l10 17L40 5h15L29 33l-5 16H11l6-18z"/>
+                            <path fill="var(--accent)" d="M37 30l17-18-8 26h28L64 49H31z"/>
+                        </svg>
+                    </div>
                     <h1 id="openingTitle" lang="en">Yijie Lin</h1>
-                    <button class="opening-enter" autofocus>${zh ? '进入主页' : 'Enter Profile'} <span aria-hidden="true">→</span></button>
+                    <button class="opening-enter" autofocus>
+                        ${zh ? '进入主页' : 'Enter Profile'}
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M3 12h17m-7-7 7 7-7 7"/>
+                        </svg>
+                    </button>
                 </div>
             </div>
             <div class="opening-scan" aria-hidden="true"></div>
@@ -69,6 +80,9 @@ document.addEventListener("DOMContentLoaded", () => {
         document.body.appendChild(opening);
         const enter = opening.querySelector('.opening-enter');
         const gridCell = opening.querySelector('.opening-grid-cell');
+        const sky = opening.querySelector('.opening-sky');
+        const orbits = opening.querySelector('.opening-orbits');
+        const skyObserver = new ResizeObserver(() => drawOpeningSky(sky, orbits));
 
         function lightGridCell(event) {
             gridCell.style.left = `${Math.floor(event.clientX / 42) * 42}px`;
@@ -82,6 +96,11 @@ document.addEventListener("DOMContentLoaded", () => {
             lightGridCell(event);
             opening.style.setProperty('--opening-x', `${event.clientX}px`);
             opening.style.setProperty('--opening-y', `${event.clientY}px`);
+        });
+        opening.addEventListener('pointerleave', () => {
+            gridCell.style.removeProperty('left');
+            opening.style.removeProperty('--opening-x');
+            opening.style.removeProperty('--opening-y');
         });
         opening.addEventListener('click', event => {
             event.stopPropagation();
@@ -97,8 +116,16 @@ document.addEventListener("DOMContentLoaded", () => {
             opening.appendChild(pulse);
             pulse.addEventListener('animationend', () => pulse.remove(), { once: true });
         });
-        enter.addEventListener('click', () => {
+        enter.addEventListener('click', event => {
             if (opening.classList.contains('is-entering')) return;
+            const finish = () => {
+                skyObserver.disconnect();
+                opening.close();
+                opening.remove();
+                if (event.detail === 0) document.querySelector('.tab-btn.active').focus({ preventScroll: true });
+            };
+            setupSmartCanvas();
+            typeWriter("Yijie Lin（林翼洁）", dom.title);
             if (reducedMotion.matches) {
                 finish();
                 return;
@@ -109,11 +136,83 @@ document.addEventListener("DOMContentLoaded", () => {
             else finish();
         });
         opening.showModal();
+        skyObserver.observe(sky);
+    }
 
-        function finish() {
-            opening.close();
-            opening.remove();
-            document.querySelector('.tab-btn.active').focus({ preventScroll: true });
+    // Paint the star field once per size. Only the lights on the ellipse move.
+    function drawOpeningSky(canvas, orbits) {
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!w || !h) return;
+        const scale = Math.min(window.devicePixelRatio, 2);
+        canvas.width = w * scale;
+        canvas.height = h * scale;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+        ctx.scale(scale, scale);
+        const dark = state.theme === 'dark';
+        const blue = dark ? '#68acff' : '#306cdc';
+        const ice = dark ? '#dcf4ff' : '#2056b5';
+        const tau = Math.PI * 2;
+        let seed = 728;
+        const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+
+        function star(x, y, r, alpha) {
+            ctx.fillStyle = ice;
+            ctx.globalAlpha = alpha;
+            ctx.beginPath();
+            ctx.arc(x, y, r, 0, tau);
+            ctx.fill();
+            if (r > 1.35) {
+                ctx.globalAlpha *= 0.6;
+                ctx.fillRect(x - r * 3, y - 0.4, r * 6, 0.8);
+                ctx.fillRect(x - 0.4, y - r * 3, 0.8, r * 6);
+            }
+        }
+
+        // Rotate the orbit towards vertical as the viewport narrows.
+        const portrait = Math.min(1, Math.max(0, (1.2 - w / h) * 2));
+        const rx = Math.min(w * (0.41 + 0.19 * portrait), Math.max(h * 0.72, 240), 780);
+        const ry = Math.min(w * (0.29 + 0.12 * portrait), Math.max(h * 0.29, 130), 360);
+        const angle = -15 - 43 * portrait;
+        orbits.style.transform = `rotate(${angle}deg)`;
+        orbits.style.setProperty('--track', `ellipse(${rx}px ${ry}px at 50% 50%)`);
+        ctx.translate(w / 2, h / 2);
+        for (let i = 0; i < Math.min(w * h / 1600, 1800); i++) {
+            const x = (random() - 0.5) * w, y = (random() - 0.5) * h;
+            const distance = Math.hypot(x / Math.max(rx * 0.48, 130), y / Math.max(ry * 0.7, 108));
+            const fade = Math.min(1, Math.max(0, (distance - 0.7) * 2));
+            star(x, y, 0.35 + random() ** 5 * 1.1, fade * (random() * 0.65 + 0.12));
+        }
+        ctx.rotate(angle * Math.PI / 180);
+
+        // Narrow, inclined arcs and a halo of dust share the same centre.
+        const light = ctx.createLinearGradient(-rx, 0, rx, 0);
+        light.addColorStop(0, blue);
+        light.addColorStop(0.11, ice);
+        light.addColorStop(0.48, dark ? '#255499' : '#87b9fa');
+        light.addColorStop(0.88, ice);
+        light.addColorStop(1, blue);
+        ctx.strokeStyle = light;
+        function ring(a, b, tilt, opacity, width) {
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rx * a, ry * b, tilt, 0, tau);
+            ctx.lineWidth = width;
+            ctx.globalAlpha = opacity;
+            ctx.stroke();
+        }
+        ring(1.16, 1.18, 0.06, 0.18, 0.8);
+        ring(0.93, 1.04, -0.12, 0.32, 0.8);
+        ring(1.03, 0.96, 0.06, 0.42, 0.7);
+        ctx.shadowColor = dark ? '#378cff' : '#5998ff';
+        ctx.shadowBlur = 10 * scale;
+        ring(1, 1, 0, 0.95, 1.25);
+        ctx.shadowBlur = 0;
+        ctx.setLineDash([1, 6]);
+        ring(1.08, 1.1, 0, 0.55, 1);
+        for (let i = 0; i < Math.min(rx * 4, 2400); i++) {
+            const t = random() * tau;
+            const radius = 1 + (random() - 0.5) * random() ** 2 * 0.45;
+            star(rx * radius * Math.cos(t), ry * radius * Math.sin(t), random() + 0.15, random() * 0.57);
         }
     }
 
@@ -183,6 +282,7 @@ document.addEventListener("DOMContentLoaded", () => {
             let linksHtml = '';
             if (p.links) {
                 if (p.links.doi) linksHtml += `<a class="paper-link" href="${p.links.doi}" target="_blank"><i class="fas fa-link"></i> DOI</a>`;
+                if (p.links.publisher) linksHtml += `<a class="paper-link" href="${p.links.publisher}" target="_blank"><i class="fas fa-link"></i> ${state.lang === 'zh' ? '期刊原文' : 'Publisher'}</a>`;
                 if (p.links.pdf) linksHtml += `<a class="paper-link" href="${p.links.pdf}" target="_blank"><i class="fas fa-file-pdf"></i> PDF</a>`;
             }
 
@@ -304,8 +404,7 @@ document.addEventListener("DOMContentLoaded", () => {
             if (!list) return;
             list.forEach((i, idx) => {
                 const li = document.createElement('li');
-                li.style.animation = `fadeSlideUpStagger 0.5s ease forwards ${idx * 50}ms`;
-                li.style.opacity = '0';
+                li.style.animation = `fadeSlideUpStagger 0.5s ease backwards ${idx * 50}ms`;
                 const tags = renderRankingTags(i.tags);
                 li.innerHTML = `<span>${i.name}</span>${tags ? `<div class="service-tags">${tags}</div>` : ''}`;
                 target.appendChild(li);
@@ -317,6 +416,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function setupClickEffects() {
         document.addEventListener('click', (e) => {
+            if (e.detail === 0) return;
             const target = e.target;
 
             if (target.closest('button') || target.closest('a') || target.closest('.tab-btn') || target.closest('.decrypt-btn')) {
@@ -398,11 +498,6 @@ document.addEventListener("DOMContentLoaded", () => {
             requestAnimationFrame(animateCursor);
         }
 
-        document.querySelectorAll('a, button, .paper-card').forEach(el => {
-            el.addEventListener('mouseenter', () => document.body.classList.add('hovering'));
-            el.addEventListener('mouseleave', () => document.body.classList.remove('hovering'));
-        });
-
         document.querySelectorAll('.magnetic-btn').forEach(btn => {
             btn.addEventListener('pointermove', (e) => {
                 if (!mouseEffects.matches || e.pointerType !== 'mouse') return;
@@ -434,16 +529,15 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         const scrollBtn = document.getElementById('scrollTop');
-        window.addEventListener('scroll', () => {
+        function updateScroll() {
             const h = document.documentElement.scrollHeight - document.documentElement.clientHeight;
-            dom.progress.style.width = `${(window.scrollY / h) * 100}%`;
-
-            if (window.scrollY > 100) {
-                scrollBtn.classList.add('visible');
-            } else {
-                scrollBtn.classList.remove('visible');
-            }
-        });
+            const progress = h > 0 ? Math.min(1, Math.max(0, window.scrollY / h)) : 0;
+            dom.progress.style.width = `${progress * 100}%`;
+            scrollBtn.classList.toggle('visible', window.scrollY > 100);
+        }
+        window.addEventListener('scroll', updateScroll);
+        window.addEventListener('resize', updateScroll);
+        new ResizeObserver(updateScroll).observe(document.body);
 
         scrollBtn.addEventListener('click', (e) => {
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -469,8 +563,6 @@ document.addEventListener("DOMContentLoaded", () => {
             document.body.appendChild(p);
             setTimeout(() => p.remove(), 600);
         }
-
-        setupSmartCanvas();
     }
 
     function initTilt(element) {
@@ -494,8 +586,19 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function setupSmartCanvas() {
         const cvs = document.getElementById('neuralCanvas'), ctx = cvs.getContext('2d');
-        let w, h, nodes = [];
-        const resize = () => { w = cvs.width = window.innerWidth; h = cvs.height = window.innerHeight; };
+        if (!ctx) return;
+        const nodes = [];
+        let w, h;
+        const resize = () => {
+            const width = window.innerWidth, height = window.innerHeight;
+            if (!width || !height) return;
+            for (const node of nodes) {
+                node.x *= width / w;
+                node.y *= height / h;
+            }
+            w = cvs.width = width;
+            h = cvs.height = height;
+        };
         window.addEventListener('resize', resize); resize();
         let mouse = { x: null, y: null, radius: 150 };
         window.addEventListener('mousemove', e => { mouse.x = e.x; mouse.y = e.y; });
@@ -509,11 +612,11 @@ document.addEventListener("DOMContentLoaded", () => {
             update() {
                 this.x += this.vx; this.y += this.vy;
                 if (this.x < 0 || this.x > w) this.vx *= -1; if (this.y < 0 || this.y > h) this.vy *= -1;
-                if (mouse.x) {
+                if (mouse.x !== null) {
                     let dx = mouse.x - this.x;
                     let dy = mouse.y - this.y;
                     let distance = Math.sqrt(dx * dx + dy * dy);
-                    if (distance < mouse.radius) {
+                    if (distance > 0 && distance < mouse.radius) {
                         const forceDirectionX = dx / distance;
                         const forceDirectionY = dy / distance;
                         const force = (mouse.radius - distance) / mouse.radius;
@@ -550,10 +653,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function typeWriter(text, element) {
-        let i = 0; element.innerHTML = '';
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            element.textContent = text;
+            return;
+        }
+        let i = 0;
         const interval = setInterval(() => {
-            element.innerHTML += text.charAt(i); i++;
-            if (i > text.length) clearInterval(interval);
+            element.textContent = text.slice(0, ++i);
+            if (i === text.length) clearInterval(interval);
         }, 100);
     }
 
@@ -664,7 +771,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 const previousTransform = getComputedStyle(indicator).transform;
                 animation?.cancel();
                 btns.forEach(b => b.classList.remove('active'));
-                panes.forEach(p => p.classList.remove('active'));
+                panes.forEach(p => p.classList.remove('active', 'language-changed'));
                 btn.classList.add('active');
                 document.getElementById(btn.dataset.tab).classList.add('active');
                 active = btn;
@@ -710,7 +817,7 @@ document.addEventListener("DOMContentLoaded", () => {
         void scan.offsetWidth;
         scan.classList.add('effect-scan');
 
-        document.body.classList.add('language-changed');
+        document.querySelector('.tab-pane.active').classList.add('language-changed');
         state.lang = state.lang === 'en' ? 'zh' : 'en';
         localStorage.setItem('language', state.lang);
         renderAll();
@@ -724,5 +831,8 @@ document.addEventListener("DOMContentLoaded", () => {
         applyTheme();
     });
 
-    function applyTheme() { document.body.dataset.theme = state.theme; }
+    function applyTheme() {
+        document.body.dataset.theme = state.theme;
+        document.querySelector('#themeBtn i').className = state.theme === 'dark' ? 'fas fa-moon' : 'fas fa-sun';
+    }
 });
